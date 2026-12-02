@@ -9,6 +9,7 @@ import { recalcularCobro } from "@/app/(app)/viajes/_lib/cobro";
 import { avanzarEstadoAutomatico } from "@/app/(app)/viajes/_lib/avance-estado";
 import { nroFacturaLp } from "./comparar";
 import { procesarLp } from "./importar";
+import { importesLp } from "./importes";
 import { netoLinea } from "./parser";
 
 const sinCeros = (v: string) => v.replace(/^0+/, "") || v;
@@ -83,9 +84,7 @@ export async function cargarLiquidoProducto(
   }
 
   const sumaNetos = lp.lineas.reduce((s, l) => s + netoLinea(l), 0);
-  const neto = lp.neto_gravado ?? sumaNetos;
-  const iva = lp.iva ?? neto * 0.21;
-  const alicuota = neto > 0 ? iva / neto : 0.21;
+  const { neto, iva, alicuota } = importesLp(lp, sumaNetos);
 
   const ruta = `liquido_producto/${randomUUID()}-${archivo.nombre}`;
   await subirAdjunto(ruta, archivo.buffer, archivo.tipo || "application/pdf");
