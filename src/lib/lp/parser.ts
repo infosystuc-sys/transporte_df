@@ -213,11 +213,36 @@ export function parseTextoCvlp(texto: string): LpExtraido {
 // ---------- Formato "Cuenta de Venta y Líquido Producto" (Aurorix) ----------
 
 // "29/10/2026 10135873463 PV3 111 POZO HERRERA GUARDIA ESCOLTA 34,78 65000 2.260.700,00"
+// "1/12/2026 10136241344 PYME 3 15 PINTO PUERTO SAN MARTIN 34,5 60000 2.070.000,00"
+// El día y el mes pueden venir con un dígito y las toneladas con 0 a 3
+// decimales. El CPE y el origen/destino ("PYME 3 16", "LOS6 JURIES") van en
+// el grupo libre: las toneladas, la tarifa y el total son siempre los
+// últimos tres valores del renglón.
 const LINEA_AURORIX = new RegExp(
-  String.raw`^\d{2}\/\d{2}\/\d{4}\s+(\d{11})\s+(.*?)\s+(\d+,\d{2,3})\s+(\d[\d.]*(?:,\d+)?)\s+(${IMPORTE_AR})\s*$`
+  String.raw`^\d{1,2}\/\d{1,2}\/\d{4}\s+(\d{11})\s+(.*?)\s+(\d+(?:,\d{1,3})?)\s+(\d[\d.]*(?:,\d+)?)\s+(${IMPORTE_AR})\s*$`
 );
-// "$4.505.800,00", "$4.145.336" (el subtotal a veces viene sin decimales)
-const PESOS_AR = /\$\s?(\d{1,3}(?:\.\d{3})*(?:,\d{2})?)(?![\d,])/g;
+// Importes del pie: "$4.505.800,00", "$4.145.336" (sin decimales),
+// "$3.099.458,4" (con un decimal) y el total, que a veces viene sin "$"
+// ("43.128.963,63"): sin "$" solo se toma con separador de miles y 2 decimales.
+const PESOS_AR = /(?:\$\s?(\d{1,3}(?:\.\d{3})*(?:,\d{1,2})?)|(?<![\d.,])(\d{1,3}(?:\.\d{3})+,\d{2}))(?![\d,])/g;
+
+/** "1/12/2026" o "01/12/2026" → "2026-12-01". */
+function fechaIsoAr(dia: string, mes: string, anio: string): string {
+  return `${anio}-${mes.padStart(2, "0")}-${dia.padStart(2, "0")}`;
+}
+
+/**
+ * Del pie se toman neto, IVA y total: los últimos tres importes donde neto +
+ * IVA = total (buscando de atrás para adelante); si ninguno cierra, los tres
+ * últimos. Devuelve la posición del neto, para saber qué importes quedan antes
+ * (subtotal bruto, comisión, otros descuentos).
+ */
+function netoIvaTotal(montos: number[]): number {
+  for (let i = montos.length - 3; i >= 0; i--) {
+    if (Math.abs(montos[i] + montos[i + 1] - montos[i + 2]) <= 1) return i;
+  }
+  return montos.length - 3;
+}
 
 /** Reparte un importe del comprobante entre las líneas, en proporción al flete. */
 function repartir(importe: number, lineas: LineaLp[], campo: "comision" | "otros_descuentos") {
@@ -255,8 +280,8 @@ export function parseTextoAurorix(texto: string): LpExtraido {
   const nro = lp.match(/N[º°o]\s*(\d{4,5})\s*-\s*(\d{8})/);
   if (nro) resultado.numero = `A${nro[1].slice(-4)}-${nro[2]}`;
 
-  const fecha = lp.match(/FECHA\s+(\d{2})\/(\d{2})\/(\d{4})/);
-  if (fecha) resultado.fecha = `${fecha[3]}-${fecha[2]}-${fecha[1]}`;
+  const fecha = lp.match(/FECHA\s+(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  if (fecha) resultado.fecha = fechaIsoAr(fecha[1], fecha[2], fecha[3]);
 
   const receptor = lp.match(/CUIT:\s*(\d{2}-?\d{8}-?\d)/);
   if (receptor) resultado.receptor_cuit = soloDigitos(receptor[1]);
@@ -285,16 +310,17 @@ export function parseTextoAurorix(texto: string): LpExtraido {
   }
 
   // Pie: SUB TOTAL, COMISION SEGUN CONVENIO, [OTRAS], SUB TOTAL, IVA, TOTAL.
-  // Se leen de atrás para adelante: el total, el IVA y el neto siempre están.
+  // El total, el IVA y el neto siempre están (ver netoIvaTotal).
   const pie = lp.slice(Math.max(0, lp.search(/SUB\s*TOTAL/i)));
-  const montos = [...pie.matchAll(PESOS_AR)].map((m) => numeroAr(m[1]));
+  const montos = [...pie.matchAll(PESOS_AR)].map((m) => numeroAr(m[1] ?? m[2]));
   if (montos.length >= 3) {
-    const [neto, iva, total] = montos.slice(-3);
+    const i = netoIvaTotal(montos);
+    const [neto, iva, total] = montos.slice(i, i + 3);
     resultado.neto_gravado = neto;
     resultado.iva = iva;
     resultado.total = total;
     const bruto = resultado.lineas.reduce((s, l) => s + l.total, 0);
-    const descuentos = montos.slice(0, -3).filter((m) => Math.abs(m - bruto) > 1);
+    const descuentos = montos.slice(0, i).filter((m) => Math.abs(m - bruto) > 1);
     const [comision = 0, ...otras] = descuentos;
     repartir(comision, resultado.lineas, "comision");
     repartir(
