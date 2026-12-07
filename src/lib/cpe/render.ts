@@ -70,7 +70,7 @@ export function canvasParaClaude(canvas: {
 // Todo PDF arranca con estos 4 bytes ("%PDF"), sea cual sea la versión.
 const MAGIC_PDF = Buffer.from("%PDF");
 
-function esPdf(buffer: Buffer): boolean {
+export function esPdf(buffer: Buffer): boolean {
   return buffer.subarray(0, MAGIC_PDF.length).equals(MAGIC_PDF);
 }
 

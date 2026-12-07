@@ -1,3 +1,4 @@
+import Anthropic from "@anthropic-ai/sdk";
 import { eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { clientes, cobroImputaciones, viajes } from "@/db/schema";
@@ -65,6 +66,15 @@ export async function procesarLp(buffer: Buffer): Promise<ResultadoLp> {
       fuente = "ia";
     } catch (err) {
       console.error("procesarLp: falló la lectura por IA:", err);
+      if (err instanceof Anthropic.APIConnectionTimeoutError) {
+        return {
+          ok: false,
+          error: "La lectura con IA tardó demasiado (el archivo tiene muchas páginas). Probá subiendo un PDF con solo la página del líquido producto.",
+        };
+      }
+      if (err instanceof Anthropic.BadRequestError) {
+        return { ok: false, error: "La IA no pudo abrir el archivo. Probá con el PDF original del líquido producto." };
+      }
       return { ok: false, error: "No se pudo conectar con la IA para leer el líquido producto. Probá de nuevo en un rato." };
     }
   }
